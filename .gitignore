@@ -1,0 +1,29 @@
+# ── PlatformIO / ESP32 build artifacts ──
+.pio/
+.pioenvs/
+.piolibdeps/
+*.bin
+*.elf
+*.hex
+
+# ── VS Code / editors ──
+.vscode/
+*.code-workspace
+.idea/
+
+# ── Python (configurator desktop app) ──
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+build/
+dist/
+*.spec
+
+# ── OS noise ──
+.DS_Store
+Thumbs.db
+*~
+*.swp
