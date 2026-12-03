@@ -1,17 +1,43 @@
 """
-Rover Configurator — entry point.
+ULV Rover Configurator — entry point.
 
-Run with:  python -m app.main
+Run:
+    cd configurator
+    python -m app.main              # normal (talks to a connected rover)
+    python -m app.main --dry-run    # UI only, no serial port opened
 
-TODO(next pass): build the Tkinter window from ui/main_window.py and wire the
-core modules (serial_manager, configurator, flasher) to the parameter form.
+Flashes the ESP32 firmware and pushes runtime parameters over USB serial into
+NVS. See ../docs/SERIAL_PROTOCOL.md for the wire protocol.
 """
+
+from __future__ import annotations
+
+import argparse
+import tkinter as tk
+
+from .ui.main_window import MainWindow
 
 
 def main() -> None:
-    # TODO: launch the Tkinter application window.
-    print("Rover Configurator — skeleton. UI not implemented yet.")
-    print("See configurator/README.md and docs/SERIAL_PROTOCOL.md.")
+    ap = argparse.ArgumentParser(description="ULV Rover Configurator")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="run the UI without opening a serial port")
+    args = ap.parse_args()
+
+    root = tk.Tk()
+    try:
+        ttk_theme(root)
+    except Exception:
+        pass
+    MainWindow(root, dry_run=args.dry_run)
+    root.mainloop()
+
+
+def ttk_theme(root: tk.Tk) -> None:
+    from tkinter import ttk
+    style = ttk.Style(root)
+    if "clam" in style.theme_names():
+        style.theme_use("clam")
 
 
 if __name__ == "__main__":

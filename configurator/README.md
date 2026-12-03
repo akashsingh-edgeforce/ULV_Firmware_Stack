@@ -1,33 +1,66 @@
-# Rover Configurator (desktop)
+# ULV Rover Configurator (desktop)
 
-Tkinter desktop app to flash the ESP32 rover firmware and push runtime parameters
-over USB serial into NVS. See `../docs/SERIAL_PROTOCOL.md` for the wire protocol
-and `../rover-configurator-project.md`-style spec for the full design.
-
-**Status:** skeleton only. The parameter set and UI fields are filled in a later
-pass (once the parameter list is finalized). The firmware-side transport lives in
-`../firmware/src/config_store/`.
+Tkinter desktop app that flashes the ESP32 rover firmware and pushes runtime
+parameters over USB serial into NVS — so a board is configured (steering type,
+transmitter + channel map, output driver, mixer/Ackermann tuning) **without
+recompiling**. Wire protocol: `../docs/SERIAL_PROTOCOL.md`.
 
 ## Layout
 
 ```
 app/
-├── main.py              # entry point — launches the window
+├── main.py               # entry point (python -m app.main)
 ├── core/
-│   ├── parameters.py    # parameter schema (shared contract: NVS keys, types, ranges)
-│   ├── serial_manager.py# port detect / open / read / write
-│   ├── configurator.py  # SET/SAVE/PING protocol driver
-│   └── flasher.py       # esptool wrapper (flash firmware.bin)
+│   ├── parameters.py     # schema — NVS keys/types/ranges (contract with firmware)
+│   ├── serial_manager.py # port detect / open (no-reset) / read / write
+│   ├── configurator.py   # PING/GET/SET/SAVE/DUMP/REBOOT protocol driver
+│   └── flasher.py        # esptool wrapper (flash the PlatformIO build)
 └── ui/
-    ├── main_window.py    # window layout
-    ├── parameter_form.py # auto-generates fields from parameters.py
-    ├── serial_panel.py   # port picker + connection status
+    ├── main_window.py    # window + action buttons + worker threads
+    ├── parameter_form.py # auto-generated tabs (Vehicle/Transmitter/Output/Tuning)
+    ├── serial_panel.py   # port picker + connect + status
     └── log_panel.py      # scrollable log
 ```
 
-## Run (once implemented)
+The parameter set is **live** and matches the firmware's `config_store`
+(`steer_type`, `tx_type`, `output_mode`, the full channel map, skid + Ackermann
+tuning). Adding a parameter = append one `Param` in `parameters.py` **and**
+register the same NVS key in the firmware.
+
+## Install & run
+
+tkinter ships with most Python installs; `pyserial` and `esptool` do not.
 
 ```bash
-pip install -r requirements.txt
-python -m app.main
+cd configurator
+python3 -m venv .venv && source .venv/bin/activate   # recommended
+pip install -r requirements.txt                      # pyserial + esptool
+python -m app.main                                   # launch the UI
+python -m app.main --dry-run                          # UI only, no port opened
 ```
+
+On Linux the user must be able to open the serial port (be in the `dialout`
+group: `sudo usermod -aG dialout $USER`, then re-login).
+
+## Using it
+
+1. **Connect** — pick the port (ESP32 shows as *CP210x*/*CH340*), **Connect**.
+   It PINGs, then auto-reads the board (`DUMP`) into the form. Connecting does
+   **not** reset the rover (DTR/RTS are held low).
+2. **Edit** parameters across the tabs. The **Skid** or **Ackermann** tuning tab
+   is shown to match *Steering type*.
+3. **Write + Save** — pushes only changed values (`SET`…) then `SAVE`. Changing a
+   selector (`steer_type`/`tx_type`/`output_mode`) needs **Reboot device** to
+   take effect.
+4. **Flash firmware…** — flashes `../firmware/.pio/build/devkit/` via esptool
+   (closes the serial connection first). On a machine without the build, it asks
+   for a **merged** `.bin` (make one with `esptool merge_bin`).
+5. **Presets** — Save/Load the full parameter set as JSON.
+
+## Notes / follow-ups
+
+- The USB line also carries the firmware debug/telemetry stream; the protocol
+  layer filters replies by token, so stray lines are ignored.
+- A **live raw-channel monitor** (move a stick → see which channel moves, for
+  easy assignment) needs a small firmware command to stream `rx->raw(1..16)`;
+  not implemented yet — channels are entered by number for now.

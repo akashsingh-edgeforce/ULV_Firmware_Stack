@@ -1,11 +1,234 @@
 """
-Main application window layout.
+Main application window — composes the connection panel, parameter form and log,
+and wires the action buttons to the core modules.
 
-TODO(next pass): compose SerialPanel + ParameterForm + LogPanel, and the
-[Upload Firmware & Configure] / [Reconfigure] action buttons.
+Serial and flash operations run on worker threads so the UI stays responsive;
+LogPanel.append is thread-safe and state changes are marshalled via `after`.
 """
 
+from __future__ import annotations
 
-class MainWindow:
-    def __init__(self) -> None:
-        raise NotImplementedError("TODO: build Tkinter main window")
+import json
+import os
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from ..core import parameters as P
+from ..core.configurator import Configurator, ProtocolError
+from ..core.flasher import Flasher
+from ..core.serial_manager import SerialManager, SerialError
+from .log_panel import LogPanel
+from .parameter_form import ParameterForm
+from .serial_panel import SerialPanel
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_BUILD_DIR = REPO_ROOT / "firmware" / ".pio" / "build" / "devkit"
+
+
+class MainWindow(ttk.Frame):
+    def __init__(self, master: tk.Tk, dry_run: bool = False) -> None:
+        super().__init__(master)
+        master.title("ULV Rover Configurator")
+        master.minsize(820, 620)
+        self.pack(fill="both", expand=True)
+
+        self.serial = SerialManager(dry_run=dry_run)
+        self.log = LogPanel(self)
+        self.cfg = Configurator(self.serial, log=self.log.append)
+        self.flasher = Flasher()
+        self._last_read: dict[str, float | int] = {}
+        self._busy = False
+
+        # ── connection panel ──
+        self.conn = SerialPanel(self, self.serial,
+                                on_connect=self._connect, on_disconnect=self._disconnect)
+        self.conn.pack(fill="x", padx=8, pady=(8, 4))
+
+        # ── parameter form ──
+        self.form = ParameterForm(self)
+        self.form.pack(fill="both", expand=True, padx=8, pady=4)
+        self.form.set_values(P.defaults())
+
+        # ── action bar ──
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", padx=8, pady=4)
+        self._btns: list[ttk.Button] = []
+        for text, cmd in [
+            ("Read from device", self._read),
+            ("Write + Save", self._write),
+            ("Reboot device", self._reboot),
+            ("Flash firmware…", self._flash),
+            ("Load preset…", self._load_preset),
+            ("Save preset…", self._save_preset),
+            ("Defaults", self._load_defaults),
+        ]:
+            b = ttk.Button(bar, text=text, command=cmd)
+            b.pack(side="left", padx=3)
+            self._btns.append(b)
+
+        self.log.pack(fill="both", expand=False, padx=8, pady=(4, 8))
+
+        master.protocol("WM_DELETE_WINDOW", self._on_close)
+        if dry_run:
+            self.log.append("[dry-run] no serial port will be opened")
+        if not SerialManager.have_pyserial():
+            self.log.append("[warn] pyserial not installed — install it to talk to hardware")
+        self._set_actions_enabled(False)
+
+    # ── helpers ──
+    def _set_actions_enabled(self, on: bool) -> None:
+        # Flash/preset/defaults do not need a live connection; serial ones do.
+        needs_conn = {"Read from device", "Write + Save", "Reboot device"}
+        for b in self._btns:
+            if b.cget("text") in needs_conn:
+                b.configure(state="normal" if on else "disabled")
+
+    def _run_async(self, fn, done=None) -> None:
+        if self._busy:
+            self.log.append("[busy] wait for the current operation to finish")
+            return
+        self._busy = True
+
+        def worker():
+            try:
+                fn()
+            except (SerialError, ProtocolError) as e:
+                self.log.append(f"[error] {e}")
+            except Exception as e:                      # pragma: no cover
+                self.log.append(f"[error] {e!r}")
+            finally:
+                self._busy = False
+                if done:
+                    self.after(0, done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    # ── connection ──
+    def _connect(self) -> None:
+        port = self.conn.selected_port()
+        if not port and not self.serial.dry_run:
+            messagebox.showwarning("No port", "Select a serial port first (Refresh).")
+            return
+        try:
+            self.serial.open(port or "dry-run", self.conn.baud())
+        except SerialError as e:
+            self.log.append(f"[error] {e}")
+            return
+        self.conn.set_connected(True, self.serial.portname or "")
+        self._set_actions_enabled(True)
+        self.log.append(f"[ok] connected {self.serial.portname}")
+
+        def ping_then_read():
+            if self.cfg.ping():
+                self.log.append("[ok] PING -> PONG")
+                self._read()
+            else:
+                self.log.append("[warn] no PONG — is this the rover, at 115200?")
+
+        self._run_async(ping_then_read)
+
+    def _disconnect(self) -> None:
+        self.serial.close()
+        self.conn.set_connected(False)
+        self._set_actions_enabled(False)
+        self.log.append("[ok] disconnected")
+
+    # ── actions ──
+    def _read(self) -> None:
+        def task():
+            self.log.append("reading configuration (DUMP)…")
+            values = self.cfg.read_all()
+            if not values:
+                self.log.append("[warn] no values read")
+                return
+            self._last_read = dict(values)
+            self.after(0, lambda: self.form.set_values(values))
+            self.log.append(f"[ok] read {len(values)} values")
+        self._run_async(task)
+
+    def _write(self) -> None:
+        values = self.form.get_values()
+
+        def task():
+            self.log.append("writing changed values…")
+            self.cfg.push_all(values, only_changed_from=self._last_read or None)
+            self._last_read = dict(values)
+        self._run_async(task)
+
+    def _reboot(self) -> None:
+        if not messagebox.askyesno("Reboot", "Reboot the device now?"):
+            return
+
+        def task():
+            self.log.append("rebooting device…")
+            self.cfg.reboot()
+            self.log.append("[ok] REBOOT sent (reconnect after it restarts)")
+        self._run_async(task)
+
+    def _flash(self) -> None:
+        port = self.conn.selected_port()
+        if not port:
+            messagebox.showwarning("No port", "Select a serial port first (Refresh).")
+            return
+        if self.serial.is_open:
+            self.log.append("closing serial before flashing…")
+            self._disconnect()
+        if not self.flasher.esptool_available():
+            messagebox.showerror(
+                "esptool missing",
+                "esptool is not available.\nInstall it:  pip install esptool")
+            return
+
+        build_dir = str(DEFAULT_BUILD_DIR)
+        if not (DEFAULT_BUILD_DIR / "firmware.bin").is_file():
+            chosen = filedialog.askopenfilename(
+                title="Select firmware.bin (or a merged .bin)",
+                filetypes=[("Firmware image", "*.bin"), ("All files", "*.*")])
+            if not chosen:
+                return
+            merged = chosen
+        else:
+            merged = None
+
+        def task():
+            baud = 460800
+            self.log.append(f"flashing on {port} …")
+            if merged:
+                # a lone firmware.bin isn't bootable; treat picked file as merged image
+                self.flasher.flash_merged(port, merged, baud=baud,
+                                          progress_cb=self.log.append)
+            else:
+                self.flasher.flash_build(port, build_dir, baud=baud,
+                                         progress_cb=self.log.append)
+            self.log.append("[ok] flash complete — reconnect to configure")
+        self._run_async(task)
+
+    def _load_defaults(self) -> None:
+        self.form.set_values(P.defaults())
+        self.log.append("loaded firmware defaults into the form")
+
+    def _save_preset(self) -> None:
+        path = filedialog.asksaveasfilename(
+            title="Save preset", defaultextension=".json",
+            filetypes=[("JSON preset", "*.json")])
+        if not path:
+            return
+        with open(path, "w") as f:
+            json.dump(self.form.get_values(), f, indent=2, sort_keys=True)
+        self.log.append(f"[ok] saved preset → {os.path.basename(path)}")
+
+    def _load_preset(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Load preset", filetypes=[("JSON preset", "*.json"), ("All", "*.*")])
+        if not path:
+            return
+        with open(path) as f:
+            data = json.load(f)
+        self.form.set_values({k: v for k, v in data.items() if k in P.BY_KEY})
+        self.log.append(f"[ok] loaded preset ← {os.path.basename(path)}")
+
+    def _on_close(self) -> None:
+        self.serial.close()
+        self.master.destroy()
