@@ -11,7 +11,7 @@ from tkinter.scrolledtext import ScrolledText
 class LogPanel(ttk.LabelFrame):
     def __init__(self, master) -> None:
         super().__init__(master, text="Log")
-        self.text = ScrolledText(self, height=10, wrap="word", state="disabled",
+        self.text = ScrolledText(self, height=7, wrap="word", state="disabled",
                                  font=("monospace", 9))
         self.text.pack(fill="both", expand=True, padx=4, pady=4)
 

@@ -38,32 +38,23 @@ class MainWindow(ttk.Frame):
         self.pack(fill="both", expand=True)
 
         self.serial = SerialManager(dry_run=dry_run)
-        # Bottom area: UI log (left) + live serial monitor (right), draggable split.
-        self.bottom = ttk.PanedWindow(self, orient="horizontal")
-        self.log = LogPanel(self.bottom)
-        self.monitor_panel = SerialMonitorPanel(self.bottom,
-                                                on_pause_toggle=self._on_monitor_pause)
-        self.bottom.add(self.log, weight=1)
-        self.bottom.add(self.monitor_panel, weight=1)
-        self.cfg = Configurator(self.serial, log=self.log.append)
-        self.flasher = Flasher()
-        self.monitor = SerialMonitor(self.serial, self.monitor_panel.append)
-        self._last_read: dict[str, float | int] = {}
-        self._busy = False
 
-        # ── connection panel ──
+        # ── connection panel (fixed, top) ──
         self.conn = SerialPanel(self, self.serial,
                                 on_connect=self._connect, on_disconnect=self._disconnect)
         self.conn.pack(fill="x", padx=8, pady=(8, 4))
 
-        # ── parameter form ──
-        self.form = ParameterForm(self)
-        self.form.pack(fill="both", expand=True, padx=8, pady=4)
-        self.form.set_values(P.defaults())
+        # ── vertical split: parameter form (top) / actions + logs (bottom) ──
+        self.vpane = ttk.PanedWindow(self, orient="vertical")
+        self.vpane.pack(fill="both", expand=True, padx=8, pady=(0, 8))
 
-        # ── action bar ──
-        bar = ttk.Frame(self)
-        bar.pack(fill="x", padx=8, pady=4)
+        # top pane: parameter form
+        self.form = ParameterForm(self.vpane)
+
+        # bottom pane: action bar + (UI log | serial monitor), both draggable
+        self.lower = ttk.Frame(self.vpane)
+        bar = ttk.Frame(self.lower)
+        bar.pack(fill="x", pady=4)
         self._btns: list[ttk.Button] = []
         for text, cmd in [
             ("Read from device", self._read),
@@ -79,7 +70,24 @@ class MainWindow(ttk.Frame):
             b.pack(side="left", padx=3)
             self._btns.append(b)
 
-        self.bottom.pack(fill="both", expand=True, padx=8, pady=(4, 8))
+        self.bottom = ttk.PanedWindow(self.lower, orient="horizontal")
+        self.log = LogPanel(self.bottom)
+        self.monitor_panel = SerialMonitorPanel(self.bottom,
+                                                on_pause_toggle=self._on_monitor_pause)
+        self.bottom.add(self.log, weight=1)
+        self.bottom.add(self.monitor_panel, weight=1)
+        self.bottom.pack(fill="both", expand=True)
+
+        self.vpane.add(self.form, weight=3)      # form gets the lion's share
+        self.vpane.add(self.lower, weight=1)
+
+        self.cfg = Configurator(self.serial, log=self.log.append)
+        self.flasher = Flasher()
+        self.monitor = SerialMonitor(self.serial, self.monitor_panel.append)
+        self._last_read: dict[str, float | int] = {}
+        self._busy = False
+
+        self.form.set_values(P.defaults())
 
         master.protocol("WM_DELETE_WINDOW", self._on_close)
         if dry_run:

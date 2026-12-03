@@ -25,7 +25,7 @@ class SerialMonitorPanel(ttk.LabelFrame):
         self.status = ttk.Label(top, text="", foreground="#888")
         self.status.pack(side="right")
 
-        self.text = ScrolledText(self, height=10, wrap="none", state="disabled",
+        self.text = ScrolledText(self, height=7, wrap="none", state="disabled",
                                  font=("monospace", 9))
         self.text.pack(fill="both", expand=True, padx=4, pady=4)
 
