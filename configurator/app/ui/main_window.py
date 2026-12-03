@@ -19,9 +19,11 @@ from ..core import parameters as P
 from ..core.configurator import Configurator, ProtocolError
 from ..core.flasher import Flasher
 from ..core.serial_manager import SerialManager, SerialError
+from ..core.serial_monitor import SerialMonitor
 from .channel_monitor import ChannelMonitor
 from .log_panel import LogPanel
 from .parameter_form import ParameterForm
+from .serial_monitor_panel import SerialMonitorPanel
 from .serial_panel import SerialPanel
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -36,9 +38,16 @@ class MainWindow(ttk.Frame):
         self.pack(fill="both", expand=True)
 
         self.serial = SerialManager(dry_run=dry_run)
-        self.log = LogPanel(self)
+        # Bottom area: UI log (left) + live serial monitor (right), draggable split.
+        self.bottom = ttk.PanedWindow(self, orient="horizontal")
+        self.log = LogPanel(self.bottom)
+        self.monitor_panel = SerialMonitorPanel(self.bottom,
+                                                on_pause_toggle=self._on_monitor_pause)
+        self.bottom.add(self.log, weight=1)
+        self.bottom.add(self.monitor_panel, weight=1)
         self.cfg = Configurator(self.serial, log=self.log.append)
         self.flasher = Flasher()
+        self.monitor = SerialMonitor(self.serial, self.monitor_panel.append)
         self._last_read: dict[str, float | int] = {}
         self._busy = False
 
@@ -70,7 +79,7 @@ class MainWindow(ttk.Frame):
             b.pack(side="left", padx=3)
             self._btns.append(b)
 
-        self.log.pack(fill="both", expand=False, padx=8, pady=(4, 8))
+        self.bottom.pack(fill="both", expand=True, padx=8, pady=(4, 8))
 
         master.protocol("WM_DELETE_WINDOW", self._on_close)
         if dry_run:
@@ -121,6 +130,7 @@ class MainWindow(ttk.Frame):
             return
         self.conn.set_connected(True, self.serial.portname or "")
         self._set_actions_enabled(True)
+        self.monitor.start()
         self.log.append(f"[ok] connected {self.serial.portname}")
 
         def ping_then_read():
@@ -133,10 +143,14 @@ class MainWindow(ttk.Frame):
         self._run_async(ping_then_read)
 
     def _disconnect(self) -> None:
+        self.monitor.stop()
         self.serial.close()
         self.conn.set_connected(False)
         self._set_actions_enabled(False)
         self.log.append("[ok] disconnected")
+
+    def _on_monitor_pause(self, paused: bool) -> None:
+        self.monitor.set_paused(paused)
 
     # ── actions ──
     def _read(self) -> None:
@@ -239,5 +253,6 @@ class MainWindow(ttk.Frame):
         self.log.append(f"[ok] loaded preset ← {os.path.basename(path)}")
 
     def _on_close(self) -> None:
+        self.monitor.stop()
         self.serial.close()
         self.master.destroy()

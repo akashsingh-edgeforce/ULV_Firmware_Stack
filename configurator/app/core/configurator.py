@@ -16,7 +16,6 @@ is found by scanning for the expected token and ignoring other lines.
 from __future__ import annotations
 
 import random
-import threading
 from typing import Callable, Optional
 
 from .serial_manager import SerialManager
@@ -32,7 +31,8 @@ class Configurator:
                  log: Optional[Callable[[str], None]] = None) -> None:
         self.serial = serial
         self._log = log or (lambda _s: None)
-        self._lock = threading.RLock()   # serialize all exchanges (UI + monitor)
+        # Every exchange runs under serial.exclusive(), which also pauses the
+        # passive serial monitor for the duration.
 
     def _say(self, msg: str) -> None:
         self._log(msg)
@@ -43,7 +43,7 @@ class Configurator:
             self._say("[dry-run] PING -> PONG")
             return True
         for _ in range(max(1, attempts)):
-            with self._lock:
+            with self.serial.exclusive():
                 self.serial.drain()
                 self.serial.send_line("PING")
                 lines = self.serial.read_lines_until(lambda l: l == "PONG", timeout)
@@ -56,7 +56,7 @@ class Configurator:
             d = P.BY_KEY.get(key)
             return str(d.default) if d else None
         prefix = f"VAL {key} "
-        with self._lock:
+        with self.serial.exclusive():
             self.serial.drain()
             self.serial.send_line(f"GET {key}")
             lines = self.serial.read_lines_until(lambda l: l.startswith(prefix), timeout)
@@ -73,7 +73,7 @@ class Configurator:
             self._say(f"[dry-run] SET {key} {wire}")
             return True
         prefix = f"OK {key}"
-        with self._lock:
+        with self.serial.exclusive():
             self.serial.drain()
             self.serial.send_line(f"SET {key} {wire}")
             lines = self.serial.read_lines_until(
@@ -89,7 +89,7 @@ class Configurator:
         if self.serial.dry_run:
             self._say("[dry-run] SAVE -> SAVED")
             return True
-        with self._lock:
+        with self.serial.exclusive():
             self.serial.drain()
             self.serial.send_line("SAVE")
             lines = self.serial.read_lines_until(lambda l: l == "SAVED", timeout)
@@ -99,7 +99,7 @@ class Configurator:
         if self.serial.dry_run:
             self._say("[dry-run] REBOOT")
             return
-        with self._lock:
+        with self.serial.exclusive():
             self.serial.send_line("REBOOT")
             self.serial.read_lines_until(lambda l: l.startswith("REBOOT"), 1.0)
 
@@ -109,7 +109,7 @@ class Configurator:
             base = [992] * 16
             base[2] = random.randint(174, 1811)    # wiggle CH3 so the UI shows life
             return base, True
-        with self._lock:
+        with self.serial.exclusive():
             self.serial.drain()
             self.serial.send_line("RAW")
             lines = self.serial.read_lines_until(lambda l: l.startswith("RAW "), timeout)
@@ -129,7 +129,7 @@ class Configurator:
         """Read every stored key/value. Returns {key: value_text}."""
         if self.serial.dry_run:
             return {k: str(v) for k, v in P.defaults().items()}
-        with self._lock:
+        with self.serial.exclusive():
             self.serial.drain()
             self.serial.send_line("DUMP")
             lines = self.serial.read_lines_until(lambda l: l == "END", timeout)

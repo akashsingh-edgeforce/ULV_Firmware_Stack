@@ -11,7 +11,9 @@ not triggered — connecting must not reboot a running rover.
 
 from __future__ import annotations
 
+import threading
 import time
+from contextlib import contextmanager
 from typing import Callable, Optional
 
 try:
@@ -33,6 +35,12 @@ class SerialManager:
         self.dry_run = dry_run
         self._port = None               # pyserial Serial instance
         self._portname: Optional[str] = None
+        # Shared concurrency control: all port access serializes on `lock`.
+        # `monitor_gate` is set while the passive serial-monitor reader may touch
+        # the port; a command clears it (via exclusive()) to pause the monitor.
+        self.lock = threading.RLock()
+        self.monitor_gate = threading.Event()
+        self.monitor_gate.set()
 
     # ── discovery ──
     @staticmethod
@@ -133,3 +141,31 @@ class SerialManager:
                     if predicate(line):
                         return out
         return out
+
+    # ── monitor coordination ──
+    @contextmanager
+    def exclusive(self):
+        """Take the port exclusively for a protocol command, pausing the passive
+        serial monitor for the duration (it resumes on exit)."""
+        self.monitor_gate.clear()
+        self.lock.acquire()
+        try:
+            yield
+        finally:
+            self.lock.release()
+            self.monitor_gate.set()
+
+    def monitor_read(self, n: int = 256) -> bytes:
+        """Short read for the passive serial monitor — only while the gate is open
+        and no command holds the port. Returns b'' when it must yield."""
+        if self.dry_run or not self.is_open:
+            return b""
+        if not self.monitor_gate.is_set():
+            return b""
+        with self.lock:
+            if not self.monitor_gate.is_set() or not self.is_open:
+                return b""
+            try:
+                return self._port.read(n)
+            except Exception:
+                return b""
