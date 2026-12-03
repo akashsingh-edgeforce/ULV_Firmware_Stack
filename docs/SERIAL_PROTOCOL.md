@@ -44,7 +44,7 @@ RAW <c1> <c2> … <c16> <link>     (16 raw channel values + link 0/1; polled ~10
 
 | Group | Keys |
 |-------|------|
-| Selectors | `steer_type` (0 skid,1 ackermann), `tx_type` (0 crsf,1 sbus), `output_mode` (0 ext,1 int,2 can) |
+| Selectors | `steer_type` (0 skid,1 ackermann), `tx_type` (0 crsf,1 sbus,2 ibus), `output_mode` (0 ext,1 int,2 can) |
 | Throttle axis | `thr_ch thr_ctr thr_min thr_max thr_rev` |
 | Steer axis | `str_ch str_ctr str_min str_max str_rev` |
 | Switches | `arm_ch arm_th arm_hi` · `mode_ch mode_th mode_hi` · `dm_ch dm_th dm_hi` · `led_ch led_th led_hi` · `pld_ch pld_th pld_hi` |

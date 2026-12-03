@@ -4,7 +4,7 @@ Differential/Ackermann rover controlled by an ESP32. One firmware adapts to the 
 and hardware via NVS config (`cfg`), bound to concrete modules at boot:
 
 ```
-MANUAL:  TX (ELRS/CRSF or S.Bus) → receiver → channel_map → manual shaping ┐
+MANUAL:  TX (ELRS/CRSF, S.Bus, or FlySky i-BUS) → receiver → channel_map → manual shaping ┐
 AUTO:    Jetson AGX → Serial1 ($CMD) → autonomy ───────────────────────────┤
                                                                             ▼
                                           steering (skid | ackermann) → actuators
@@ -20,7 +20,7 @@ Defaults (empty NVS) = skid + CRSF + external DAC = the original firmware's beha
 |----------------|----------------|
 | `core/config_store` | `cfg` (RoverConfig) + NVS load + SET/GET/SAVE/DUMP/REBOOT protocol |
 | `core/safety` | `canMove()` gate: armed AND (AUTO agxAlive \| MANUAL dead-man) |
-| `input/receiver` | abstract receiver; `crsf_receiver` (ELRS), `sbus_receiver` (S.Bus) |
+| `input/receiver` | abstract receiver; `crsf_receiver` (ELRS), `sbus_receiver` (Futaba/FrSky S.Bus), `ibus_receiver` (FlySky i-BUS) |
 | `input/channel_map` | function→channel + per-function calibration (raw → logical throttle/steer/switches) |
 | `input/manual` | manual shaping: NORMAL ramp + PAYLOAD sub-mode (skid ramps yaw; ackermann steers direct) |
 | `autonomy` | AGX `$CMD` parse + 500 ms watchdog |

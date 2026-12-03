@@ -21,6 +21,7 @@
 #include "input/receiver.h"
 #include "input/crsf_receiver/crsf_receiver.h"
 #include "input/sbus_receiver/sbus_receiver.h"
+#include "input/ibus_receiver/ibus_receiver.h"
 #include "input/channel_map/channel_map.h"
 #include "input/manual/manual.h"
 
@@ -42,6 +43,7 @@
 // ── Concrete instances (one of each; the active one is selected at boot) ──
 static input::CrsfReceiver crsfRx;
 static input::SbusReceiver sbusRx;
+static input::IbusReceiver ibusRx;
 static input::Receiver    *rx = nullptr;
 
 static steering::Skid       skidSteer;
@@ -112,7 +114,12 @@ void setup()
   config_store::begin();   // load cfg from NVS (defaults from config.h)
 
   // Bind active modules from selectors
-  rx     = (cfg.txType == TX_SBUS) ? (input::Receiver*)&sbusRx : (input::Receiver*)&crsfRx;
+  switch (cfg.txType)
+  {
+    case TX_SBUS: rx = &sbusRx; break;
+    case TX_IBUS: rx = &ibusRx; break;
+    default:      rx = &crsfRx; break;
+  }
   steer  = (cfg.steerType == STEER_ACKERMANN) ? (steering::Steering*)&ackSteer
                                               : (steering::Steering*)&skidSteer;
   switch (cfg.outputMode)
@@ -124,7 +131,8 @@ void setup()
 
   Serial.printf("Steering=%s  TX=%s  Output=%s\n",
                 (cfg.steerType == STEER_ACKERMANN) ? "ACKERMANN" : "SKID",
-                (cfg.txType == TX_SBUS) ? "SBUS" : "CRSF",
+                (cfg.txType == TX_SBUS) ? "SBUS" :
+                (cfg.txType == TX_IBUS) ? "IBUS" : "CRSF",
                 (cfg.outputMode == OUT_INT_DAC) ? "INT_DAC" :
                 (cfg.outputMode == OUT_CAN) ? "CAN" : "EXT_DAC");
 

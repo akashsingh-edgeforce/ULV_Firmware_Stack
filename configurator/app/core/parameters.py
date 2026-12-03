@@ -72,7 +72,7 @@ class Param:
 
 # ── Enum option tables ──
 STEER_OPTS = [(0, "Skid-steer"), (1, "Ackermann")]
-TX_OPTS = [(0, "ELRS / CRSF"), (1, "S.Bus")]
+TX_OPTS = [(0, "ELRS / CRSF"), (1, "S.Bus (Futaba/FrSky)"), (2, "i-BUS (FlySky)")]
 OUTPUT_OPTS = [(0, "External DAC (MCP4922 SPI)"),
                (1, "Onboard DAC (GPIO25/26)"),
                (2, "CAN (not implemented)")]

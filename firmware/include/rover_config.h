@@ -11,7 +11,7 @@
 
 // ── Top-level selectors ──
 enum SteerType  : uint8_t { STEER_SKID = 0, STEER_ACKERMANN = 1 };
-enum TxType     : uint8_t { TX_CRSF = 0, TX_SBUS = 1 };
+enum TxType     : uint8_t { TX_CRSF = 0, TX_SBUS = 1, TX_IBUS = 2 };
 enum OutputMode : uint8_t { OUT_EXT_DAC = 0, OUT_INT_DAC = 1, OUT_CAN = 2 };
 
 // ── Logical control functions (assigned to physical channels) ──
