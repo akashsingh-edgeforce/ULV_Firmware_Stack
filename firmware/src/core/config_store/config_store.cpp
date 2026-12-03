@@ -9,6 +9,9 @@ RoverConfig cfg;
 static const char *NVS_NS = "rover_cfg";
 static Preferences prefs;
 
+// Active receiver, bound at boot, used by the RAW command (channel assignment aid).
+static input::Receiver *g_rx = nullptr;
+
 // ── Parameter registry: NVS key (≤15 chars) → type + pointer into cfg ──
 enum PType { P_U8, P_I16, P_U16, P_F32, P_BOOL };
 struct Param { const char *key; PType type; void *ptr; };
@@ -141,6 +144,14 @@ static void processLine(char *line)
   {
     Serial.println("SAVED");   // SET already persists; this acks the protocol
   }
+  else if (strcmp(cmd, "RAW") == 0)
+  {
+    // One-shot snapshot of all 16 raw channels + link, for live channel assignment.
+    if (g_rx == nullptr) { Serial.println("ERR no receiver"); return; }
+    Serial.print("RAW");
+    for (int ch = 1; ch <= 16; ch++) { Serial.print(' '); Serial.print(g_rx->raw(ch)); }
+    Serial.print(' '); Serial.println(g_rx->linkUp() ? 1 : 0);
+  }
   else if (strcmp(cmd, "REBOOT") == 0)
   {
     Serial.println("REBOOTING");
@@ -192,6 +203,11 @@ void begin()
   prefs.end();
   Serial.printf("[OK] config loaded (steer=%u tx=%u out=%u)\n",
                 (unsigned)cfg.steerType, (unsigned)cfg.txType, (unsigned)cfg.outputMode);
+}
+
+void setReceiver(input::Receiver *rx)
+{
+  g_rx = rx;
 }
 
 void handleSerial()

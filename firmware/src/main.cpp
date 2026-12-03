@@ -128,6 +128,7 @@ void setup()
                 (cfg.outputMode == OUT_INT_DAC) ? "INT_DAC" :
                 (cfg.outputMode == OUT_CAN) ? "CAN" : "EXT_DAC");
 
+  config_store::setReceiver(rx);   // enable the RAW channel-monitor command
   actuators::begin(outDrv);   // output driver + relays (safe) + servo
   autonomy::begin();          // AGX serial (Serial1)
   odometry::begin();          // I2C master

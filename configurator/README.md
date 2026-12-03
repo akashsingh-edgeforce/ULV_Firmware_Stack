@@ -61,6 +61,6 @@ group: `sudo usermod -aG dialout $USER`, then re-login).
 
 - The USB line also carries the firmware debug/telemetry stream; the protocol
   layer filters replies by token, so stray lines are ignored.
-- A **live raw-channel monitor** (move a stick → see which channel moves, for
-  easy assignment) needs a small firmware command to stream `rx->raw(1..16)`;
-  not implemented yet — channels are entered by number for now.
+- **Channel monitor…** opens a live view of all 16 raw channels (polls the
+  firmware `RAW` command ~10 Hz). Move a stick/switch to see which channel moves,
+  then type that number into the matching function on the Transmitter tab.

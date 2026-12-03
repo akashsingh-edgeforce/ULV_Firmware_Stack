@@ -19,6 +19,7 @@ from ..core import parameters as P
 from ..core.configurator import Configurator, ProtocolError
 from ..core.flasher import Flasher
 from ..core.serial_manager import SerialManager, SerialError
+from .channel_monitor import ChannelMonitor
 from .log_panel import LogPanel
 from .parameter_form import ParameterForm
 from .serial_panel import SerialPanel
@@ -58,6 +59,7 @@ class MainWindow(ttk.Frame):
         for text, cmd in [
             ("Read from device", self._read),
             ("Write + Save", self._write),
+            ("Channel monitor…", self._monitor),
             ("Reboot device", self._reboot),
             ("Flash firmware…", self._flash),
             ("Load preset…", self._load_preset),
@@ -80,7 +82,8 @@ class MainWindow(ttk.Frame):
     # ── helpers ──
     def _set_actions_enabled(self, on: bool) -> None:
         # Flash/preset/defaults do not need a live connection; serial ones do.
-        needs_conn = {"Read from device", "Write + Save", "Reboot device"}
+        needs_conn = {"Read from device", "Write + Save", "Channel monitor…",
+                      "Reboot device"}
         for b in self._btns:
             if b.cget("text") in needs_conn:
                 b.configure(state="normal" if on else "disabled")
@@ -156,6 +159,12 @@ class MainWindow(ttk.Frame):
             self.cfg.push_all(values, only_changed_from=self._last_read or None)
             self._last_read = dict(values)
         self._run_async(task)
+
+    def _monitor(self) -> None:
+        if not self.serial.is_open:
+            messagebox.showinfo("Not connected", "Connect to the rover first.")
+            return
+        ChannelMonitor(self.master, self.cfg)
 
     def _reboot(self) -> None:
         if not messagebox.askyesno("Reboot", "Reboot the device now?"):

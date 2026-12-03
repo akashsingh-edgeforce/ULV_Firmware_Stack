@@ -11,6 +11,7 @@
     GET <key>       → VAL <key> <value>   | ERR ...
     SET <key> <val> → OK <key> <val>      | ERR ...   (persists to NVS immediately)
     SAVE            → SAVED                (no-op ack; SET already persists)
+    RAW             → RAW <c1..c16> <link> (live raw channel snapshot, for assignment)
     REBOOT          → REBOOTING + restart (needed to apply selector changes)
 
   Tuning params (mixer/ackermann/channel-map) are read live from `cfg` each loop, so
@@ -18,9 +19,11 @@
   modules at boot, so changing them needs a REBOOT.
 */
 #include <Arduino.h>
+#include "input/receiver.h"
 
 namespace config_store {
 
-  void begin();         // load cfg from NVS (defaults from config.h)
-  void handleSerial();  // non-blocking: parse one line of commands if available
+  void begin();                                 // load cfg from NVS (defaults from config.h)
+  void setReceiver(input::Receiver *rx);        // bind the active receiver for the RAW command
+  void handleSerial();                          // non-blocking: parse one line of commands if available
 }

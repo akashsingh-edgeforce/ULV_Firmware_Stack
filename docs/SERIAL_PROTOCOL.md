@@ -31,11 +31,13 @@ DUMP                 list every "key value", terminated by END
 GET <key>            read one value
 SET <key> <value>    write + persist one value
 SAVE                 ack (SET already persists)
+RAW                  one-shot raw channel snapshot (channel-assignment aid)
 REBOOT               restart to apply selector changes
 ```
 **ESP32 → PC**
 ```
 PONG | <key> <value>…END | VAL <key> <value> | OK <key> <value> | SAVED | REBOOTING | ERR <msg>
+RAW <c1> <c2> … <c16> <link>     (16 raw channel values + link 0/1; polled ~10 Hz for a live monitor)
 ```
 
 ### Parameter keys (shared contract with configurator/app/core/parameters.py)
