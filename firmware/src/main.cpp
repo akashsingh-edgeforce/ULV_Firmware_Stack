@@ -1,32 +1,57 @@
 /*
-  ROVER — Manual + Autonomous Control (RadioMaster Pocket)
-  =========================================================
-  Modular refactor of ESP_32_older_Code/rover_ESP32_pocket_final_with_payload.
-  Behavior is identical to the original single-file firmware; the logic is split
-  into responsibility modules and orchestrated here.
+  ROVER — Multi-configuration firmware (skid/ackermann · CRSF/SBUS · ext/int DAC/CAN)
+  ====================================================================================
+  One firmware. At boot it loads cfg from NVS and binds the active receiver, output
+  driver and steering module from the selectors (steer_type / tx_type / output_mode).
+  Defaults (empty NVS) reproduce the original: skid + CRSF + external DAC.
 
-    manual      — CRSF/RC input + NORMAL ramp + PAYLOAD sub-mode
-    autonomous  — Jetson AGX serial ($CMD) + 500ms watchdog
-    safety      — arm + dead-man / agxAlive movement gate
-    mixer       — differential tank-drive mix (+ NORMAL power cap)
-    motors      — MCP4922 DAC + direction/brake/LED relays + beacon/buzzer
-    encoders    — I2C master read of the encoder ESP32
-    telemetry   — $ODM / $STS to AGX
-    config_store— NVS + SET/SAVE/PING serial protocol (configurator seam)
-
-  See docs/ for pin map, serial protocol, and architecture.
+  Layers:  input/ (receiver + channel_map + manual shaping) · autonomy/ (AGX $CMD) ·
+           core/ (safety + config_store) · steering/ (skid|ackermann) ·
+           output/ (ext|int DAC|can) · actuators/ (relays/servo) · odometry/ · telemetry/
+  See docs/ARCHITECTURE.md, PINMAP.md, SERIAL_PROTOCOL.md.
 */
 #include <Arduino.h>
 #include "config.h"
 #include "types.h"
-#include "manual/manual.h"
-#include "autonomous/autonomous.h"
-#include "safety/safety.h"
-#include "mixer/mixer.h"
-#include "motors/motors.h"
-#include "encoders/encoders.h"
+#include "rover_config.h"
+
+#include "core/config_store/config_store.h"
+#include "core/safety/safety.h"
+
+#include "input/receiver.h"
+#include "input/crsf_receiver/crsf_receiver.h"
+#include "input/sbus_receiver/sbus_receiver.h"
+#include "input/channel_map/channel_map.h"
+#include "input/manual/manual.h"
+
+#include "autonomy/autonomy.h"
+
+#include "steering/steering.h"
+#include "steering/skid/skid.h"
+#include "steering/ackermann/ackermann.h"
+
+#include "output/output.h"
+#include "output/dac_external/dac_external.h"
+#include "output/dac_internal/dac_internal.h"
+#include "output/can/can.h"
+
+#include "actuators/actuators.h"
+#include "odometry/odometry.h"
 #include "telemetry/telemetry.h"
-#include "config_store/config_store.h"
+
+// ── Concrete instances (one of each; the active one is selected at boot) ──
+static input::CrsfReceiver crsfRx;
+static input::SbusReceiver sbusRx;
+static input::Receiver    *rx = nullptr;
+
+static steering::Skid       skidSteer;
+static steering::Ackermann  ackSteer;
+static steering::Steering  *steer = nullptr;
+
+static output::DacExternal dacExt;
+static output::DacInternal dacInt;
+static output::Can         canOut;
+static output::Driver     *outDrv = nullptr;
 
 // ── Loop timers ──
 static uint32_t lastI2CRead = 0;
@@ -34,51 +59,44 @@ static uint32_t lastODMSend = 0;
 static uint32_t lastSTSSend = 0;
 static uint32_t lastPrint   = 0;
 
-// Safety gate → source select → differential mix → outputs.
-static Outputs computeOutputs(int ch3, int ch1, int ch5, int ch6,
-                              int ch7, int ch8, int ch9)
+// Safety gate → source select → steering mix → outputs.
+static Outputs computeOutputs()
 {
   Outputs o = {};
   o.drive      = MODE_STOP;
   o.brakeLeft  = true;
   o.brakeRight = true;
 
-  // ── Toggle switches ──
-  o.armed    = (ch8 > SWITCH_THRESH);
-  o.autoMode = (ch5 > SWITCH_THRESH);
-  o.deadMan  = (ch9 > SWITCH_THRESH);
-  o.led      = (ch7 > SWITCH_THRESH);
-  bool payloadRequest = (ch6 > SWITCH_THRESH);   // anything else → NORMAL
+  o.armed    = channel_map::arm(*rx);
+  o.autoMode = channel_map::mode(*rx);
+  o.deadMan  = channel_map::deadman(*rx);
+  o.led      = channel_map::led(*rx);
+  bool payloadRequest = channel_map::payload(*rx);
 
-  // ── Can we move? ──
-  bool canMove = safety::canMove(o.armed, o.autoMode, o.deadMan,
-                                 autonomous::alive());
+  bool canMove = safety::canMove(o.armed, o.autoMode, o.deadMan, autonomy::alive());
 
-  // Manual not driving → safe to change sub-mode, restart ramp from zero
   if (!canMove || o.autoMode)
     manual::setIdle(payloadRequest);
   o.payload = manual::isPayload();
 
   if (!canMove)
-    return o;   // brakes ON, DACs zero, direction relays OFF
+    return o;
 
-  // ── Source select ──
-  float throttle, yaw;
+  float throttle, steerVal;
   if (o.autoMode)
   {
-    throttle = autonomous::throttle();   // from AGX serial
-    yaw      = autonomous::yaw();
+    throttle = autonomy::throttle();
+    steerVal = autonomy::yaw();
   }
   else
   {
-    manual::computeCommand(ch3, ch1, payloadRequest, throttle, yaw);
+    float stickT = channel_map::throttle(*rx);
+    float stickS = channel_map::steer(*rx);
+    manual::computeCommand(stickT, stickS, payloadRequest, throttle, steerVal);
     o.payload = manual::isPayload();
   }
 
-  // ── Differential mix (NORMAL cap only in manual NORMAL sub-mode) ──
-  bool applyNormalCap = (!o.autoMode && !o.payload);
-  mixer::compute(throttle, yaw, applyNormalCap, o);
-
+  steer->compute(throttle, steerVal, o.payload, o.autoMode, o);
   return o;
 }
 
@@ -88,93 +106,89 @@ void setup()
   Serial.begin(115200);
   delay(500);
   Serial.println("==================================================");
-  Serial.println("ROVER — Manual + Autonomous (RadioMaster Pocket)");
+  Serial.println("ROVER — Multi-config firmware");
   Serial.println("==================================================");
-  Serial.println("CH3/1 : throttle + yaw (tank-drive mix)");
-  Serial.println("CH5   : MAN/AUTO   CH7: LED   CH8: ARM/DISARM");
-  Serial.println("CH9   : dead man's switch (manual mode)");
-  Serial.println("AUTO  : AGX serial on Serial1 ($CMD,t,y packets)");
-  Serial.println("Safety: ARM + (dead man | AGX alive) → move.");
 
-  motors::begin();        // relays safe (brakes ON), DAC zeroed, indicators off
-  autonomous::begin();    // AGX serial link (Serial1)
-  encoders::begin();      // I2C master
-  config_store::begin();  // NVS load (defaults for now)
-  manual::begin();        // CRSF (halts on failure) — last, like the original
+  config_store::begin();   // load cfg from NVS (defaults from config.h)
+
+  // Bind active modules from selectors
+  rx     = (cfg.txType == TX_SBUS) ? (input::Receiver*)&sbusRx : (input::Receiver*)&crsfRx;
+  steer  = (cfg.steerType == STEER_ACKERMANN) ? (steering::Steering*)&ackSteer
+                                              : (steering::Steering*)&skidSteer;
+  switch (cfg.outputMode)
+  {
+    case OUT_INT_DAC: outDrv = &dacInt; break;
+    case OUT_CAN:     outDrv = &canOut; break;
+    default:          outDrv = &dacExt; break;
+  }
+
+  Serial.printf("Steering=%s  TX=%s  Output=%s\n",
+                (cfg.steerType == STEER_ACKERMANN) ? "ACKERMANN" : "SKID",
+                (cfg.txType == TX_SBUS) ? "SBUS" : "CRSF",
+                (cfg.outputMode == OUT_INT_DAC) ? "INT_DAC" :
+                (cfg.outputMode == OUT_CAN) ? "CAN" : "EXT_DAC");
+
+  actuators::begin(outDrv);   // output driver + relays (safe) + servo
+  autonomy::begin();          // AGX serial (Serial1)
+  odometry::begin();          // I2C master
+  rx->begin();                // receiver (CRSF halts on failure)
 }
 
 // ────────────────────────────────────────────────────────────────────
 void loop()
 {
-  manual::update();          // pump CRSF
-  autonomous::poll();        // parse AGX $CMD + watchdog
+  rx->update();
+  autonomy::poll();
   config_store::handleSerial();
 
-  // Read encoder data from slave ESP32 at 20 Hz
   uint32_t now_i2c = millis();
   if (now_i2c - lastI2CRead >= I2C_READ_INTERVAL)
   {
-    encoders::read();
+    odometry::read();
     lastI2CRead = now_i2c;
   }
-
-  // Send encoder data to AGX at 20 Hz
   if (now_i2c - lastODMSend >= ODM_SEND_INTERVAL)
   {
-    if (encoders::connected())
-      telemetry::sendODM(encoders::data());
+    if (odometry::connected())
+      telemetry::sendODM(odometry::data());
     lastODMSend = now_i2c;
   }
 
-  // Safe defaults: stopped, brakes on
   Outputs out = {};
   out.drive      = MODE_STOP;
   out.brakeLeft  = true;
   out.brakeRight = true;
 
-  int ch3 = 992, ch1 = 992, ch5 = 191, ch6 = 191, ch7 = 1004, ch8 = 1792, ch9 = 191;
-
-  if (manual::isLinkUp())
+  if (rx->linkUp())
   {
-    ch3 = manual::getChannel(3);
-    ch1 = manual::getChannel(1);
-    ch5 = manual::getChannel(5);
-    ch6 = manual::getChannel(6);
-    ch7 = manual::getChannel(7);
-    ch8 = manual::getChannel(8);
-    ch9 = manual::getChannel(9);
-    out = computeOutputs(ch3, ch1, ch5, ch6, ch7, ch8, ch9);
+    out = computeOutputs();
   }
   else
   {
-    // Link lost → back to NORMAL, ramp restarts from zero
-    manual::resetSubmode();
+    manual::resetSubmode();   // link lost → NORMAL, ramp zero
   }
 
-  motors::apply(out);
+  actuators::apply(out);
 
-  // Send status telemetry to AGX at 5 Hz
   if (millis() - lastSTSSend >= STS_SEND_INTERVAL)
   {
-    telemetry::sendSTS(out, manual::isLinkUp());
+    telemetry::sendSTS(out, rx->linkUp());
     lastSTSSend = millis();
   }
 
-  // Beacon: ON when armed, OFF when disarmed or link lost
-  motors::setBeacon(manual::isLinkUp() && out.armed);
+  actuators::setBeacon(rx->linkUp() && out.armed);
 
-  // Buzzer: beep 1s ON / 1s OFF in AUTO mode only
-  if (manual::isLinkUp() && out.autoMode)
-    motors::setBuzzer(((millis() / 1000) % 2) == 0);
+  if (rx->linkUp() && out.autoMode)
+    actuators::setBuzzer(((millis() / 1000) % 2) == 0);
   else
-    motors::setBuzzer(false);
+    actuators::setBuzzer(false);
 
   uint32_t now = millis();
   if (now - lastPrint >= PRINT_INTERVAL_MS)
   {
     lastPrint = now;
 
-    if (!manual::isLinkUp())
+    if (!rx->linkUp())
     {
       Serial.println("[WARN] No RC link — brakes ON, LED OFF");
       return;
@@ -194,31 +208,30 @@ void loop()
       default:          driveName = "STOP "; break;
     }
 
-    float vL = 3.3f * out.dacLeft  / 4095.0f;
-    float vR = 3.3f * out.dacRight / 4095.0f;
-
-    Serial.printf("%s %s %s %s [%s] L=%4u(%.2fV) R=%4u(%.2fV) dirL=%d dirR=%d brk=%d led=%d",
+    Serial.printf("%s %s %s %s [%s] L=%4u R=%4u dirL=%d dirR=%d brk=%d led=%d",
                   out.armed    ? "ARM " : "DSRM",
                   out.autoMode ? "AUTO" : "MAN ",
                   out.autoMode ? "   " : (out.payload ? "PLD" : "NRM"),
                   (!out.autoMode && out.deadMan) ? "DM" : "  ",
                   driveName,
-                  out.dacLeft,  vL,
-                  out.dacRight, vR,
+                  out.dacLeft, out.dacRight,
                   out.relayLeft  ? 1 : 0,
                   out.relayRight ? 1 : 0,
-                  out.brakeLeft ? 1 : 0,
+                  out.brakeLeft  ? 1 : 0,
                   out.led ? 1 : 0);
+
+    if (cfg.steerType == STEER_ACKERMANN)
+      Serial.printf("  SRV=%uus", out.steerServoUs);
 
     if (out.autoMode)
       Serial.printf("  AGX:%s t=%.2f y=%.2f",
-                    autonomous::alive() ? "OK" : "DEAD",
-                    autonomous::throttle(), autonomous::yaw());
+                    autonomy::alive() ? "OK" : "DEAD",
+                    autonomy::throttle(), autonomy::yaw());
 
-    if (encoders::connected())
+    if (odometry::connected())
       Serial.printf("  ENC: L=%ld R=%ld t=%lu",
-                    encoders::data().leftTicks, encoders::data().rightTicks,
-                    encoders::data().timestampMs);
+                    odometry::data().leftTicks, odometry::data().rightTicks,
+                    odometry::data().timestampMs);
     else
       Serial.print("  ENC:NONE");
 

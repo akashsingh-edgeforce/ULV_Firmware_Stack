@@ -1,67 +1,61 @@
 # Architecture
 
-Differential-drive rover controlled by an ESP32. Two operating modes share one
-motor-control pipeline — only the input source changes.
+Differential/Ackermann rover controlled by an ESP32. One firmware adapts to the vehicle
+and hardware via NVS config (`cfg`), bound to concrete modules at boot:
 
 ```
-MANUAL:  RadioMaster Pocket → ELRS → RP1 → CRSF (Serial2) → ESP32 → MCP4922 → KLE motors
-AUTO:    Jetson AGX (ROS2) → bridge → Serial1 ($CMD) ──────→ ESP32 → MCP4922 → KLE motors
+MANUAL:  TX (ELRS/CRSF or S.Bus) → receiver → channel_map → manual shaping ┐
+AUTO:    Jetson AGX → Serial1 ($CMD) → autonomy ───────────────────────────┤
+                                                                            ▼
+                                          steering (skid | ackermann) → actuators
+                                          → output driver (ext/int DAC | CAN) + relays/servo → motors
 ```
 
-CH5 selects the source at runtime. Everything downstream — mix, DAC, relays,
-brakes, safety — is identical for both modes.
+Three NVS selectors choose the active path: `steer_type`, `tx_type`, `output_mode`.
+Defaults (empty NVS) = skid + CRSF + external DAC = the original firmware's behavior.
 
-## Module responsibilities (firmware/src/)
+## Module layers (firmware/src/)
 
-| Module        | Responsibility |
-|---------------|----------------|
-| `manual`      | CRSF instance + RC link; sticks → throttle/yaw; NORMAL ramp + PAYLOAD sub-mode latch |
-| `autonomous`  | AGX `$CMD` parse on Serial1; 500 ms watchdog; exposes throttle/yaw/alive |
-| `safety`      | `canMove()` gate: armed AND (AUTO: agxAlive \| MANUAL: dead-man) |
-| `mixer`       | throttle/yaw → per-wheel DAC + direction + brakes + drive label; NORMAL power cap |
-| `motors`      | MCP4922 DAC (SPI), direction/brake/LED relays, beacon, buzzer; safe-state init |
-| `encoders`    | I2C master poll of encoder ESP32 (slave 0x10) |
-| `telemetry`   | `$ODM` / `$STS` senders to AGX |
-| `config_store`| NVS (Preferences) + `SET/SAVE/PING/GET` serial protocol (configurator seam) |
-| `main.cpp`    | `setup()` wiring + `loop()` orchestration (incl. `computeOutputs()` pipeline) |
+| Layer / module | Responsibility |
+|----------------|----------------|
+| `core/config_store` | `cfg` (RoverConfig) + NVS load + SET/GET/SAVE/DUMP/REBOOT protocol |
+| `core/safety` | `canMove()` gate: armed AND (AUTO agxAlive \| MANUAL dead-man) |
+| `input/receiver` | abstract receiver; `crsf_receiver` (ELRS), `sbus_receiver` (S.Bus) |
+| `input/channel_map` | function→channel + per-function calibration (raw → logical throttle/steer/switches) |
+| `input/manual` | manual shaping: NORMAL ramp + PAYLOAD sub-mode (skid ramps yaw; ackermann steers direct) |
+| `autonomy` | AGX `$CMD` parse + 500 ms watchdog |
+| `steering/skid` | differential mix + NORMAL power cap (original math, runtime params) |
+| `steering/ackermann` | throttle → both wheels equal; steer → steering-servo angle |
+| `output/dac_external` | MCP4922 SPI 12-bit · `output/dac_internal` onboard 8-bit · `output/can` stub |
+| `actuators` | relays/brakes/LED/beacon/buzzer + steering servo (LEDC); delegates speed to output driver; resolves pins by output_mode |
+| `odometry` | encoder I2C master read |
+| `telemetry` | `$ODM` / `$STS` senders |
+| `main.cpp` | boot dispatch (select receiver/output/steering) + loop + `computeOutputs()` |
 
-Shared headers in `include/`: `config.h` (defaults/tunables + board select),
-`board_devkit.h` / `board_s3.h` (pin maps), `types.h` (`Outputs`, `DriveMode`,
-`EncoderPacket`).
+Shared headers in `include/`: `config.h` (defaults + board select), `board_devkit.h`/
+`board_s3.h` (pin profiles), `types.h` (`Outputs` incl. `steerServoUs`, `EncoderPacket`,
+`DriveMode`), `rover_config.h` (`RoverConfig` + selector/func enums).
 
 ## Control pipeline (each loop)
 
 ```
-manual::update()  autonomous::poll()  config_store::handleSerial()
-        │
-   read encoders (20Hz) → telemetry::sendODM (20Hz)
-        │
-   link up? ── no → manual::resetSubmode(), output = safe stop
-        │ yes
-   computeOutputs():
-        switches → safety::canMove → (manual::computeCommand | autonomous::*)
-        → mixer::compute → Outputs
-        │
-   motors::apply(out)   telemetry::sendSTS (5Hz)   beacon/buzzer   debug print
+receiver.update()  autonomy.poll()  config_store.handleSerial()
+   odometry.read (20Hz) → telemetry.sendODM (20Hz)
+   link up? ── no → manual.resetSubmode(), safe stop
+        │ yes → computeOutputs():
+        │   channel_map switches → safety.canMove →
+        │   (manual shaping | autonomy) → steering.compute → Outputs
+   actuators.apply(out)   telemetry.sendSTS (5Hz)   beacon/buzzer   debug print
 ```
 
 ## Safety chain
 
-Movement requires ALL of: (1) RC link up, (2) armed (CH8), and (3) MANUAL:
-dead-man (CH9) **or** AUTO: agxAlive (valid `$CMD` within 500 ms).
+Movement requires: (1) RC link up, (2) armed, (3) MANUAL dead-man **or** AUTO agxAlive.
+Fail-safes: link lost / disarmed / AUTO timeout → full stop, brakes ON. CAN output mode
+drives nothing (stub). Safe defaults everywhere: brakes ON, speed 0, relays OFF, LED OFF.
 
-| Event              | Result                                    |
-|--------------------|-------------------------------------------|
-| RC link lost       | Full stop, brakes ON, LED/beacon/buzzer OFF |
-| Disarmed           | Full stop, brakes ON, beacon OFF          |
-| AUTO + AGX timeout | Full stop, brakes ON                      |
-| CH5 → MANUAL       | Instant AGX cut; dead-man required        |
+## Relation to the original firmware
 
-Safe defaults everywhere: brakes ON, DACs zero, direction relays OFF, LED OFF.
-
-## Relationship to the old code
-
-This is a behavior-preserving refactor of
-`../ESP_32_older_Code/rover_ESP32_pocket_final_with_payload/src/main_rover_pocket.cpp`.
-The 717-line monolith was split into the modules above; logic is unchanged. The
-`config_store` module is new plumbing for the desktop configurator (`configurator/`).
+Behavior-preserving at defaults. The skid math, ramp/sub-mode, safety gate, MCP4922 word,
+AGX parser and encoder/telemetry are the original logic, relocated into the layers above.
+Ackermann, S.Bus, onboard-DAC/CAN output, the channel map, and runtime config are new.

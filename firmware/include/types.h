@@ -11,20 +11,21 @@ enum DriveMode {
   MODE_SPIN_L, MODE_SPIN_R
 };
 
-// Full motor/relay output state computed each loop.
+// Full actuator output state computed each loop by the active steering module.
 struct Outputs {
-  uint16_t  dacLeft;
-  uint16_t  dacRight;
-  bool      relayLeft;
-  bool      relayRight;
+  uint16_t  dacLeft;        // left  drive magnitude, 0..4095 (12-bit domain)
+  uint16_t  dacRight;       // right drive magnitude, 0..4095
+  bool      relayLeft;      // left  direction: true = reverse
+  bool      relayRight;     // right direction: true = reverse
   bool      brakeLeft;
   bool      brakeRight;
   bool      led;
+  uint16_t  steerServoUs;   // Ackermann steering servo pulse width (µs); 0 = n/a
   DriveMode drive;
   bool      armed;
   bool      autoMode;
   bool      deadMan;
-  bool      payload;    // manual sub-mode: true = PAYLOAD, false = NORMAL
+  bool      payload;        // manual sub-mode: true = PAYLOAD, false = NORMAL
 };
 
 // Encoder tick packet (I2C, little-endian, 12 bytes) — matches encoder_firmware.

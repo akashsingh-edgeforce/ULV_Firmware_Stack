@@ -1,37 +1,48 @@
 # Pin Map — Main Controller
 
-Defined in `firmware/include/board_devkit.h` (and `board_s3.h`). Selected at build
-time by `-D BOARD_DEVKIT` / `-D BOARD_S3`.
+Defined in `firmware/include/board_devkit.h` (and `board_s3.h`); board chosen at build
+time (`-D BOARD_DEVKIT` / `-D BOARD_S3`). The **output profile** is chosen at runtime
+from `cfg.outputMode` — both profiles' pins are defined; `actuators`/`output` pick the
+active ones at boot.
 
-## ESP32 DevKit (`esp32dev`) — current hardware
+## ESP32 DevKit — common pins (both profiles)
 
-| GPIO | Function              | Notes                                   |
-|------|-----------------------|-----------------------------------------|
-| 16   | CRSF RX (Serial2)     | RP1 TX → ESP32                          |
-| 17   | CRSF TX (Serial2)     | Telemetry back to RP1                   |
-| 5    | MCP4922 CS (SPI)      | Active LOW                              |
-| 18   | MCP4922 SCK (SPI)     |                                         |
-| 23   | MCP4922 SDI/MOSI (SPI)| MISO set to -1 (frees GPIO19)           |
-| 27   | Left direction relay  |                                         |
-| 25   | Right direction relay |                                         |
-| 13   | Left brake relay      |                                         |
-| 26   | Right brake relay     |                                         |
-| 14   | LED relay             |                                         |
-| 19   | Buzzer                | Beeps 1s ON/OFF in AUTO mode            |
-| 32   | Beacon                | ON when armed                           |
-| 21   | I2C SDA               | Encoder ESP32 (slave 0x10)              |
-| 22   | I2C SCL               | Encoder ESP32 (slave 0x10)              |
-| 4    | AGX Serial1 RX        | ESP32 receives from AGX                 |
-| 33   | AGX Serial1 TX        | ESP32 sends $ODM/$STS to AGX            |
+| GPIO | Function              |
+|------|-----------------------|
+| 16   | RC RX (Serial2 — CRSF or SBUS) |
+| 17   | CRSF TX (Serial2)     |
+| 27   | Left direction relay  |
+| 13   | Left brake relay      |
+| 14   | LED relay             |
+| 19   | Buzzer (AUTO beep)    |
+| 32   | Beacon (armed)        |
+| 21   | I2C SDA (encoder 0x10)|
+| 22   | I2C SCL (encoder 0x10)|
+| 4    | AGX Serial1 RX        |
+| 33   | AGX Serial1 TX        |
 
-> ⚠ GPIO12 is a strapping pin — must be LOW at boot. Verify the relay module
-> does not pull it HIGH at power-on.
+## Output-mode profiles (mode-dependent pins)
+
+| Signal          | EXTERNAL DAC (output_mode 0, default) | INTERNAL DAC (output_mode 1) |
+|-----------------|---------------------------------------|------------------------------|
+| Left speed      | MCP4922 ch A (SPI)                    | GPIO25 (onboard DAC1)        |
+| Right speed     | MCP4922 ch B (SPI)                    | GPIO26 (onboard DAC2)        |
+| SPI CS / SCK / MOSI | 5 / 18 / 23 (MISO = -1)          | — (SPI unused, pins freed)   |
+| Right dir relay | 25                                    | 5  (freed CS)                |
+| Right brake     | 26                                    | 18 (freed SCK)               |
+| Steering servo (Ackermann) | 2 *(tentative — strapping; verify)* | 23 (freed MOSI) |
+
+CAN (output_mode 2) is a stub — no pins driven yet.
+
+> ⚠ Strapping pins: GPIO12 must be LOW at boot; GPIO2/15 are also strapping. The servo
+> pin in external-DAC mode (GPIO2) is only driven in Ackermann mode; the default config
+> (skid) never touches it.
 
 ## ESP32-S3 — PLACEHOLDER
 
-`board_s3.h` currently copies the DevKit numbers so the `s3` env compiles. **These
-are not validated for the S3** (different GPIO/strapping). Revalidate every pin
-against the S3 board before flashing.
+`board_s3.h` copies the DevKit numbers so the `s3` env compiles. **Not validated for the
+S3** (different GPIO/strapping; the S3 has no onboard DAC, so internal-DAC mode is
+unsupported there). Revalidate before flashing an S3.
 
 ## Encoder ESP32 (separate device — `encoder_firmware/`)
 

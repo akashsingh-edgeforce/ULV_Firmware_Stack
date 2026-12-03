@@ -60,5 +60,35 @@
 #define CRSF_MAX            1811
 #define SWITCH_THRESH       1500    // toggle threshold (between 191/1004 and 1792)
 
+// ── Default channel map (reproduces the original fixed assignment) ──
+// Axes use center 992, endpoints CRSF_MIN/MAX. Switches use SWITCH_THRESH, onHigh.
+#define DEF_THROTTLE_CH     3
+#define DEF_STEER_CH        1       // yaw (skid) / steering (ackermann)
+#define DEF_MODE_CH         5
+#define DEF_PAYLOAD_CH      6
+#define DEF_LED_CH          7
+#define DEF_ARM_CH          8
+#define DEF_DEADMAN_CH      9
+#define DEF_AXIS_CENTER     992
+#define DEF_AXIS_MIN        CRSF_MIN
+#define DEF_AXIS_MAX        CRSF_MAX
+
+// ── Selector defaults (fresh board = today's configuration) ──
+#define DEF_STEER_TYPE      0       // 0 = skid, 1 = ackermann
+#define DEF_TX_TYPE         0       // 0 = crsf/elrs, 1 = sbus
+#define DEF_OUTPUT_MODE     0       // 0 = ext DAC, 1 = int DAC, 2 = CAN
+
+// ── Ackermann defaults ──
+#define DEF_SRV_CENTER_US   1500
+#define DEF_SRV_MIN_US      1000
+#define DEF_SRV_MAX_US      2000
+#define DEF_ACK_POWER       0.40f   // NORMAL drive cap
+#define DEF_ACK_PAYLOAD_PWR 1.00f   // PAYLOAD drive cap
+#define DEF_ACK_RAMP_UP     0.75f
+#define DEF_ACK_RAMP_DN     0.5f
+#define SERVO_LEDC_CHANNEL  7       // LEDC channel for the steering servo (50 Hz)
+#define SERVO_LEDC_FREQ_HZ  50
+#define SERVO_LEDC_BITS     16
+
 // ── Debug ──
 #define PRINT_INTERVAL_MS   100
