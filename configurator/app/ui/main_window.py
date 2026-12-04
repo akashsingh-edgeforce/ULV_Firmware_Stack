@@ -28,6 +28,8 @@ from .serial_panel import SerialPanel
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_BUILD_DIR = REPO_ROOT / "firmware" / ".pio" / "build" / "devkit"
+# Prebuilt, toolchain-free image shipped with the app (made with `esptool merge_bin`).
+BUNDLED_MERGED = Path(__file__).resolve().parents[2] / "firmware_bin" / "firmware_merged.bin"
 
 
 class MainWindow(ttk.Frame):
@@ -212,27 +214,38 @@ class MainWindow(ttk.Frame):
                 "esptool is not available.\nInstall it:  pip install esptool")
             return
 
-        build_dir = str(DEFAULT_BUILD_DIR)
-        if not (DEFAULT_BUILD_DIR / "firmware.bin").is_file():
+        # Flash-source priority:
+        #   1. a local PlatformIO build (dev machine) — always the freshest
+        #   2. the bundled merged image — works on any laptop, no toolchain
+        #   3. ask the user to pick a .bin
+        build_dir = None
+        merged = None
+        if (DEFAULT_BUILD_DIR / "firmware.bin").is_file():
+            build_dir = str(DEFAULT_BUILD_DIR)
+            src_desc = f"PlatformIO build ({DEFAULT_BUILD_DIR})"
+        elif BUNDLED_MERGED.is_file():
+            merged = str(BUNDLED_MERGED)
+            src_desc = f"bundled image ({BUNDLED_MERGED.name})"
+        else:
             chosen = filedialog.askopenfilename(
-                title="Select firmware.bin (or a merged .bin)",
+                title="Select firmware image (merged .bin)",
                 filetypes=[("Firmware image", "*.bin"), ("All files", "*.*")])
             if not chosen:
                 return
             merged = chosen
-        else:
-            merged = None
+            src_desc = chosen
 
         def task():
-            baud = 460800
-            self.log.append(f"flashing on {port} …")
-            if merged:
-                # a lone firmware.bin isn't bootable; treat picked file as merged image
-                self.flasher.flash_merged(port, merged, baud=baud,
-                                          progress_cb=self.log.append)
-            else:
+            # 115200 is slow but reliable on the CP210x boards; the flasher
+            # retries and falls back to 115200 on failure anyway.
+            baud = 115200
+            self.log.append(f"flashing on {port} from {src_desc} …")
+            if build_dir:
                 self.flasher.flash_build(port, build_dir, baud=baud,
                                          progress_cb=self.log.append)
+            else:
+                self.flasher.flash_merged(port, merged, baud=baud,
+                                          progress_cb=self.log.append)
             self.log.append("[ok] flash complete — reconnect to configure")
         self._run_async(task)
 

@@ -6,6 +6,9 @@
 *.elf
 *.hex
 
+# Keep the bundled, distributable firmware image (exception to *.bin above)
+!configurator/firmware_bin/firmware_merged.bin
+
 # ── VS Code / editors ──
 .vscode/
 *.code-workspace

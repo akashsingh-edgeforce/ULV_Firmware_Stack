@@ -1,4 +1,4 @@
 # Rover Configurator — desktop app dependencies
-pyserial>=3.5        # serial comms to the ESP32
-esptool>=4.7         # firmware flashing over USB
-# customtkinter>=5.2  # optional: modern Tkinter look (uncomment to use)
+pyserial>=3.5            # serial comms to the ESP32
+esptool>=4.7,<5          # firmware flashing over USB (4.x CLI; flasher.py targets it)
+# customtkinter>=5.2     # optional: modern Tkinter look (uncomment to use)

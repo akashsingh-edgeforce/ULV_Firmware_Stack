@@ -1,0 +1,18 @@
+ULV rover firmware — bundled merged image
+==========================================
+File        : firmware_merged.bin  (flash to offset 0x0)
+Board       : ESP32 DevKit (esp32dev)
+Built from  : branch feature/phase-b-multi-config, commit 9306d35
+Built on    : 2026-12-04 08:02 UTC
+Size        : 423200 bytes
+Layout      : bootloader@0x1000 + partitions@0x8000 + boot_app0@0xe000 + app@0x10000
+Flash opts  : dio / 40MHz / 4MB
+
+Regenerate after a firmware change:
+  BUILD=firmware/.pio/build/devkit
+  BOOTAPP0=$(ls ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin | head -1)
+  configurator/.venv/bin/python -m esptool --chip esp32 merge_bin \
+    -o configurator/firmware_bin/firmware_merged.bin \
+    --flash_mode dio --flash_freq 40m --flash_size 4MB \
+    0x1000 $BUILD/bootloader.bin 0x8000 $BUILD/partitions.bin \
+    0xe000 $BOOTAPP0 0x10000 $BUILD/firmware.bin

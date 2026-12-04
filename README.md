@@ -46,6 +46,14 @@ pio device monitor -b 115200   # serial monitor
 
 ## Status
 
-Scaffolding the frozen module structure. Next: migrate the working logic from
-`ESP_32_older_Code/rover_ESP32_pocket_final_with_payload` into the modules
-(behavior-identical), then add the configurable parameter set + UI.
+Phase A (modular refactor) and Phase B (multi-configuration firmware + desktop
+configurator) are **done and hardware-verified**. A portable, one-click install
+package runs the configurator on any Linux laptop (desktop icon + toolchain-free
+flashing), tested on a second machine. Next up is B3 on-hardware calibration with
+the RadioMaster Zorro (ELRS).
+
+➡️ **See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) for the full resume point** —
+what's done, what was parked (FlySky), and the future roadmap.
+
+User-facing setup/UI guides live in
+[`configurator/docs/`](configurator/docs/) (`SETUP_GUIDE`, `UI_GUIDE`).

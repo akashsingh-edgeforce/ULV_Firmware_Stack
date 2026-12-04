@@ -75,6 +75,12 @@ class Flasher:
         return files
 
     # ── flashing ──
+    # 115200 is slow but reliable on the flaky CP210x auto-reset boards we use;
+    # faster rates (e.g. 460800) often drop the connection right after the baud
+    # switch ("No serial data received"). Default to the reliable rate and retry.
+    DEFAULT_BAUD = 115200
+    MAX_ATTEMPTS = 3
+
     def _run(self, args: list[str], progress_cb: Optional[Callable[[str], None]]) -> None:
         cb = progress_cb or (lambda _s: None)
         cb("$ " + " ".join(args))
@@ -87,23 +93,56 @@ class Flasher:
         if rc != 0:
             raise FlashError(f"esptool exited with code {rc}")
 
+    def _run_with_retry(self, build_args: "Callable[[int], list[str]]", baud: int,
+                        progress_cb: Optional[Callable[[str], None]]) -> None:
+        """Run an esptool command, retrying on failure (and falling back to the
+        reliable 115200 baud if a faster rate was requested)."""
+        cb = progress_cb or (lambda _s: None)
+        # Attempt order: the requested baud first, then 115200 as a safe fallback;
+        # pad with repeats so a transient drop gets at least MAX_ATTEMPTS tries.
+        order: list[int] = []
+        for b in (baud, self.DEFAULT_BAUD):
+            if b not in order:
+                order.append(b)
+        while len(order) < self.MAX_ATTEMPTS:
+            order.append(self.DEFAULT_BAUD)
+
+        last_err: Optional[Exception] = None
+        for i, b in enumerate(order, 1):
+            try:
+                if i > 1:
+                    cb(f"[retry {i}/{len(order)}] flashing at {b} baud …")
+                self._run(build_args(b), progress_cb)
+                return
+            except FlashError as e:
+                last_err = e
+                cb(f"[warn] attempt {i} failed at {b} baud: {e}")
+        raise FlashError(f"flash failed after {len(order)} attempts: {last_err}")
+
     def flash_build(self, port: str, build_dir: str, chip: str = "esp32",
-                    baud: int = 460800,
+                    baud: int = DEFAULT_BAUD,
                     progress_cb: Optional[Callable[[str], None]] = None) -> None:
         files = self.build_file_list(build_dir)
-        args = [self.python_exe, "-m", "esptool", "--chip", chip,
-                "--port", port, "--baud", str(baud), "--before", "default_reset",
-                "--after", "hard_reset", "write_flash", "-z"]
-        for offset, path in files:
-            args += [offset, path]
-        self._run(args, progress_cb)
+
+        def build_args(b: int) -> list[str]:
+            args = [self.python_exe, "-m", "esptool", "--chip", chip,
+                    "--port", port, "--baud", str(b), "--before", "default_reset",
+                    "--after", "hard_reset", "write_flash", "-z"]
+            for offset, path in files:
+                args += [offset, path]
+            return args
+
+        self._run_with_retry(build_args, baud, progress_cb)
 
     def flash_merged(self, port: str, bin_path: str, chip: str = "esp32",
-                     baud: int = 460800,
+                     baud: int = DEFAULT_BAUD,
                      progress_cb: Optional[Callable[[str], None]] = None) -> None:
         if not os.path.isfile(bin_path):
             raise FlashError(f"image not found: {bin_path}")
-        args = [self.python_exe, "-m", "esptool", "--chip", chip,
-                "--port", port, "--baud", str(baud), "--before", "default_reset",
-                "--after", "hard_reset", "write_flash", "-z", "0x0", bin_path]
-        self._run(args, progress_cb)
+
+        def build_args(b: int) -> list[str]:
+            return [self.python_exe, "-m", "esptool", "--chip", chip,
+                    "--port", port, "--baud", str(b), "--before", "default_reset",
+                    "--after", "hard_reset", "write_flash", "-z", "0x0", bin_path]
+
+        self._run_with_retry(build_args, baud, progress_cb)
