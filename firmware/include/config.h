@@ -25,6 +25,10 @@
 #define I2C_READ_INTERVAL   50      // request encoder data every 50ms (20 Hz)
 #define ODM_SEND_INTERVAL   50      // send $ODM to AGX every 50ms (20 Hz)
 #define STS_SEND_INTERVAL   200     // send $STS to AGX every 200ms (5 Hz)
+#define OUT_SEND_INTERVAL   50      // send $OUT to AGX every 50ms (20 Hz)
+#define CFG_SEND_INTERVAL   1000    // send $CFG to AGX every 1s (1 Hz)
+#define TELEMETRY_PROTO     1       // $OUT/$CFG layout version. Bump if the fields change.
+#define FW_ID "ulv_multicfg_v1"     // shown in $CFG; change it whenever the firmware changes
 
 // ── Mixer ──
 // 0 = Asymmetric (outer wheel boost); 1 = Scaled yaw

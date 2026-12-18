@@ -26,6 +26,8 @@ struct Outputs {
   bool      autoMode;
   bool      deadMan;
   bool      payload;        // manual sub-mode: true = PAYLOAD, false = NORMAL
+  float     throttle;       // [telemetry] value that entered the mixer (0 when not moving)
+  float     yaw;            // [telemetry] value that entered the mixer (0 when not moving)
 };
 
 // Encoder tick packet (I2C, little-endian, 12 bytes) — matches encoder_firmware.

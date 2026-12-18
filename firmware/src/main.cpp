@@ -59,6 +59,8 @@ static output::Driver     *outDrv = nullptr;
 static uint32_t lastI2CRead = 0;
 static uint32_t lastODMSend = 0;
 static uint32_t lastSTSSend = 0;
+static uint32_t lastOUTSend = 0;
+static uint32_t lastCFGSend = 0;
 static uint32_t lastPrint   = 0;
 
 // Safety gate → source select → steering mix → outputs.
@@ -97,6 +99,9 @@ static Outputs computeOutputs()
     manual::computeCommand(stickT, stickS, payloadRequest, throttle, steerVal);
     o.payload = manual::isPayload();
   }
+
+  o.throttle = throttle;   // [telemetry] record the values entering the mixer for $OUT
+  o.yaw      = steerVal;
 
   steer->compute(throttle, steerVal, o.payload, o.autoMode, o);
   return o;
@@ -141,6 +146,11 @@ void setup()
   autonomy::begin();          // AGX serial (Serial1)
   odometry::begin();          // I2C master
   rx->begin();                // receiver (CRSF halts on failure)
+
+  // Start $OUT 25 ms out of phase with $ODM so the two 20 Hz lines are not
+  // sent in the same loop pass (keeps each burst inside the UART FIFO).
+  lastOUTSend = millis() - OUT_SEND_INTERVAL / 2;
+  lastCFGSend = millis();
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -183,6 +193,21 @@ void loop()
   {
     telemetry::sendSTS(out, rx->linkUp());
     lastSTSSend = millis();
+  }
+
+  // $OUT (20 Hz): motor/mixer state + raw RC channels. $CFG (1 Hz): tuning constants.
+  // Read-only reports to the Jetson — they change no output or safety behaviour.
+  if (millis() - lastOUTSend >= OUT_SEND_INTERVAL)
+  {
+    telemetry::sendOUT(out, rx->linkUp(), autonomy::alive(),
+                       rx->raw(1), rx->raw(3), rx->raw(5),
+                       rx->raw(6), rx->raw(8), rx->raw(9));
+    lastOUTSend = millis();
+  }
+  if (millis() - lastCFGSend >= CFG_SEND_INTERVAL)
+  {
+    telemetry::sendCFG();
+    lastCFGSend = millis();
   }
 
   actuators::setBeacon(rx->linkUp() && out.armed);
